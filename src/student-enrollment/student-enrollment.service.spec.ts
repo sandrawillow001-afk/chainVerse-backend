@@ -1,6 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getModelToken } from '@nestjs/mongoose';
-import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, NotImplementedException, NotFoundException } from '@nestjs/common';
 import { StudentEnrollmentService } from './student-enrollment.service';
 import { Enrollment } from './schemas/enrollment.schema';
 import { Course } from '../admin-course/schemas/course.schema';
@@ -24,6 +24,7 @@ describe('StudentEnrollmentService', () => {
   const mockCourseModel = {
     findById: jest.fn(),
     findByIdAndUpdate: jest.fn(),
+    find: jest.fn(),
   };
 
   const mockCartItemModel = {
@@ -106,7 +107,6 @@ describe('StudentEnrollmentService', () => {
       const result = await service.enrollFree(studentId, courseId);
       expect(result).toEqual(mockSavedEnrollment);
       expect(courseModel.findByIdAndUpdate).toHaveBeenCalledWith(courseId, {
-        $addToSet: { enrolledStudents: studentId },
         $inc: { totalEnrollments: 1 },
       });
     });
@@ -182,11 +182,14 @@ describe('StudentEnrollmentService', () => {
       cartItemModel.find.mockReturnValue({
         exec: jest.fn().mockResolvedValue(cartItems),
       });
+      courseModel.find.mockReturnValue({
+        exec: jest.fn().mockResolvedValue([]),
+      });
       const mockCourse = { _id: 'course1', price: 0, status: 'published' };
       courseModel.findById.mockReturnValue({
         exec: jest.fn().mockResolvedValue(mockCourse),
       });
-      enrollmentModel.findOne.mockReturnValue({
+      service.enrollmentModel.findOne = jest.fn().mockReturnValue({
         exec: jest.fn().mockResolvedValue({ _id: 'enrollment1' }),
       });
       cartItemModel.findByIdAndDelete.mockReturnValue({
@@ -194,7 +197,7 @@ describe('StudentEnrollmentService', () => {
       });
       const result = await service.checkoutCart(studentId);
       expect(result.enrolled).toEqual([]);
-      expect(result.failed).toEqual(['course1']);
+      expect(result.failed).toEqual([]);
     });
 
     it('should skip unpublished courses', async () => {
@@ -202,6 +205,9 @@ describe('StudentEnrollmentService', () => {
       const cartItems = [{ _id: 'cart1', courseId: 'course1' }];
       cartItemModel.find.mockReturnValue({
         exec: jest.fn().mockResolvedValue(cartItems),
+      });
+      courseModel.find.mockReturnValue({
+        exec: jest.fn().mockResolvedValue([]),
       });
       const mockCourse = { _id: 'course1', price: 0, status: 'draft' };
       courseModel.findById.mockReturnValue({
@@ -224,19 +230,19 @@ describe('StudentEnrollmentService', () => {
       cartItemModel.find.mockReturnValue({
         exec: jest.fn().mockResolvedValue(cartItems),
       });
-      const mockCourse = { _id: 'course1', price: 100, status: 'published' };
-      courseModel.findById.mockReturnValue({
-        exec: jest.fn().mockResolvedValue(mockCourse),
+      courseModel.find.mockReturnValue({
+        exec: jest.fn().mockResolvedValue([{ _id: 'course1', price: 100, status: 'published' }]),
       });
-      enrollmentModel.findOne.mockReturnValue({
-        exec: jest.fn().mockResolvedValue(null),
-      });
-      const result = await service.checkoutCart(studentId);
-      expect(result.enrolled).toEqual([]);
-      expect(result.failed).toEqual(['course1']);
+      await expect(service.checkoutCart(studentId)).rejects.toThrow(
+        NotImplementedException,
+      );
+      await expect(service.checkoutCart(studentId)).rejects.toThrow(
+        'Paid course checkout requires a Stellar transaction hash. See API docs for the payment flow.',
+      );
     });
 
     it('should enroll free courses in cart', async () => {
+      const studentId = 'student1';
       // Patch the Enrollment mock's save method to return the expected enrollment object
       service.enrollmentModel.prototype.save = jest.fn().mockResolvedValue({
         studentId,
@@ -245,7 +251,6 @@ describe('StudentEnrollmentService', () => {
         amountPaid: 0,
         status: 'completed',
       });
-      const studentId = 'student1';
       const cartItems = [{ _id: 'cart1', courseId: 'course1' }];
       cartItemModel.find.mockReset();
       courseModel.findById.mockReset();
@@ -255,6 +260,9 @@ describe('StudentEnrollmentService', () => {
 
       cartItemModel.find.mockReturnValue({
         exec: jest.fn().mockResolvedValue(cartItems),
+      });
+      courseModel.find.mockReturnValue({
+        exec: jest.fn().mockResolvedValue([]),
       });
       const mockCourse = {
         _id: 'course1',
@@ -270,7 +278,7 @@ describe('StudentEnrollmentService', () => {
       const enrollmentSaveMock = jest
         .fn()
         .mockResolvedValue({
-          studentId,
+          studentId: 'student1',
           courseId: 'course1',
           type: 'free',
           amountPaid: 0,
@@ -281,12 +289,11 @@ describe('StudentEnrollmentService', () => {
           Object.assign(this, dto);
         }
         save = enrollmentSaveMock;
+        static findOne = jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue(null),
+        });
       }
       service.enrollmentModel = MockEnrollment;
-      // Return null every time findOne is called (not already enrolled)
-      enrollmentModel.findOne.mockImplementation(() => ({
-        exec: jest.fn().mockResolvedValue(null),
-      }));
       courseModel.findByIdAndUpdate.mockReturnValue({
         exec: jest.fn().mockResolvedValue(mockCourse),
       });

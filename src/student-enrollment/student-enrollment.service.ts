@@ -19,8 +19,7 @@ export class StudentEnrollmentService {
     private readonly courseModel: Model<CourseDocument>,
     @InjectModel(CartItem.name)
     private readonly cartItemModel: Model<CartItemDocument>,
-    private readonly stellarService: StellarService,
-    private readonly stellarService: StellarService,
+    private readonly eventEmitter: EventEmitter2,
   ) {}
 
   async enrollFree(studentId: string, courseId: string): Promise<Enrollment> {
@@ -85,6 +84,17 @@ export class StudentEnrollmentService {
       throw new BadRequestException('Cart is empty');
     }
 
+    // Block checkout if any paid course is in the cart (Stellar payment not yet wired)
+    const courseIds = cartItems.map((item) => item.courseId);
+    const paidCourses = await this.courseModel
+      .find({ _id: { $in: courseIds }, price: { $gt: 0 } })
+      .exec();
+    if (paidCourses.length > 0) {
+      throw new NotImplementedException(
+        'Paid course checkout requires a Stellar transaction hash. See API docs for the payment flow.',
+      );
+    }
+
     const enrolled: string[] = [];
     const failed: string[] = [];
     let totalAmount = 0;
@@ -117,20 +127,13 @@ export class StudentEnrollmentService {
           continue;
         }
 
-        // Paid courses require a real payment step — not yet implemented
-        if (course.price > 0) {
-          throw new NotImplementedException(
-            'Payment processing is not yet implemented. Paid course enrollment is unavailable.',
-          );
-        }
-
         const enrollment = new this.enrollmentModel({
-          type: course.price > 0 ? 'paid' : 'free',
-          amountPaid: course.price,
+          studentId,
+          courseId: item.courseId,
+          type: 'free',
+          amountPaid: 0,
           status: 'completed',
-          paymentMethod,
-          transactionHash: transactionHash,
-);
+        });
 
         await enrollment.save();
 
